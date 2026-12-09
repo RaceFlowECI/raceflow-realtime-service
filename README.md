@@ -125,7 +125,10 @@ cp .env.example .env
 ```env
 REDIS_HOST=localhost
 RABBITMQ_HOST=localhost
+JWT_SECRET=<la-misma-clave-que-usa-auth-service>
 ```
+> [!IMPORTANT]
+> `JWT_SECRET` es obligatorio (no tiene valor por defecto). Spring Boot no lee `.env`: define la variable en la terminal antes de ejecutar.
 
 ### 4. Ejecutar
 ```bash

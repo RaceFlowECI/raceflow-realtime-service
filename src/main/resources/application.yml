@@ -18,7 +18,7 @@ spring:
     password: ${RABBITMQ_PASSWORD:raceflow2026}
 
 jwt:
-  secret: ${JWT_SECRET:raceflow-dev-secret-key-for-local-dev-only-32chars}
+  secret: ${JWT_SECRET}
 
 auth:
   grpc:
