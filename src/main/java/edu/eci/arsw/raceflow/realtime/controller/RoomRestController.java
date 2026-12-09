@@ -77,7 +77,7 @@ public class RoomRestController {
     /**
      * Returns the current state of a room (its athletes and their positions).
      *
-     * @param authorization bearer token of the caller (must be valid, but any authenticated user may read state)
+     * @param authorization bearer token of the caller (must belong to an athlete of this room, otherwise 403)
      * @param roomCode      the room to query
      * @return the room code and the current list of athletes
      */
@@ -86,8 +86,11 @@ public class RoomRestController {
             @RequestHeader("Authorization") String authorization,
             @PathVariable String roomCode) {
 
-        emailFromHeader(authorization);
+        String email = emailFromHeader(authorization);
         RoomState room = roomManager.getRoom(roomCode);
+        if (!room.getAthletes().containsKey(email)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("roomCode", room.getRoomCode());

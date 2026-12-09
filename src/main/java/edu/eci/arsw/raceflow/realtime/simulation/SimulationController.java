@@ -3,6 +3,7 @@ package edu.eci.arsw.raceflow.realtime.simulation;
 import edu.eci.arsw.raceflow.realtime.metrics.RealtimeMetrics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -26,6 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   Estado actual de la simulación.
  */
 @RestController
+@Profile("lab") // sin autenticación: solo existe con SPRING_PROFILES_ACTIVE=lab
 @RequestMapping("/api/simulate")
 public class SimulationController {
 

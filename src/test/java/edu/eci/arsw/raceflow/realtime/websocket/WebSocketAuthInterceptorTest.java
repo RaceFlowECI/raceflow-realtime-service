@@ -1,6 +1,7 @@
 package edu.eci.arsw.raceflow.realtime.websocket;
 
 import edu.eci.arsw.raceflow.realtime.service.JwtService;
+import edu.eci.arsw.raceflow.realtime.service.RoomManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
@@ -24,6 +25,9 @@ class WebSocketAuthInterceptorTest {
     private JwtService jwtService;
 
     @Mock
+    private RoomManager roomManager;
+
+    @Mock
     private ServerHttpRequest request;
 
     @Mock
@@ -38,7 +42,7 @@ class WebSocketAuthInterceptorTest {
     @BeforeEach
     void setUp() {
         MockitoAnnotations.openMocks(this);
-        interceptor = new WebSocketAuthInterceptor(jwtService);
+        interceptor = new WebSocketAuthInterceptor(jwtService, roomManager);
         attributes = new HashMap<>();
     }
 
@@ -47,6 +51,8 @@ class WebSocketAuthInterceptorTest {
         when(request.getURI()).thenReturn(URI.create("ws://localhost:8083/ws/room/ABC123?token=valid.jwt.token"));
         when(jwtService.isTokenValid("valid.jwt.token")).thenReturn(true);
         when(jwtService.extractEmail("valid.jwt.token")).thenReturn("juan@raceflow.dev");
+
+        when(roomManager.isMember("ABC123", "juan@raceflow.dev")).thenReturn(true);
 
         boolean result = interceptor.beforeHandshake(request, response, wsHandler, attributes);
 
@@ -80,5 +86,16 @@ class WebSocketAuthInterceptorTest {
     void afterHandshakeIsNoOp() {
         interceptor.afterHandshake(request, response, wsHandler, null);
         // no interaction expected beyond method completing without throwing
+    }
+
+    @Test
+    void rejectsHandshakeWhenCallerHasNotJoinedTheRoom() {
+        when(request.getURI()).thenReturn(URI.create("ws://localhost:8083/ws/room/ABC123?token=valid"));
+        when(jwtService.isTokenValid("valid")).thenReturn(true);
+        when(jwtService.extractEmail("valid")).thenReturn("intruso@raceflow.dev");
+
+        assertThat(interceptor.beforeHandshake(request, response, wsHandler, attributes)).isFalse();
+        assertThat(attributes).isEmpty();
+        verify(response).setStatusCode(HttpStatus.FORBIDDEN);
     }
 }

@@ -245,4 +245,15 @@ class RoomWebSocketHandlerTest {
 
         verify(session, never()).sendMessage(any());
     }
+
+    @Test
+    void handleTextMessagePositionRejectsNaN() throws Exception {
+        WebSocketSession session = sessionFor("juan@raceflow.dev");
+
+        handler.handleTextMessage(session,
+                new TextMessage("{\"type\":\"POSITION\",\"latitude\":\"NaN\",\"longitude\":\"NaN\"}"));
+
+        assertThat(room.getAthletes().get("juan@raceflow.dev").getLastUpdate()).isNull();
+        verify(metrics, never()).recordPositionReceived();
+    }
 }
