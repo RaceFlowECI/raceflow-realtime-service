@@ -256,4 +256,20 @@ class RoomWebSocketHandlerTest {
         assertThat(room.getAthletes().get("juan@raceflow.dev").getLastUpdate()).isNull();
         verify(metrics, never()).recordPositionReceived();
     }
+
+    @Test
+    void handleTextMessagePositionRejectsEveryInvalidCoordinate() throws Exception {
+        WebSocketSession session = sessionFor("juan@raceflow.dev");
+        String[][] invalid = {
+                {"4.6", "\"NaN\""}, {"-91", "0"}, {"91", "0"}, {"0", "-181"}, {"0", "181"}
+        };
+
+        for (String[] c : invalid) {
+            handler.handleTextMessage(session, new TextMessage(
+                    "{\"type\":\"POSITION\",\"latitude\":" + c[0] + ",\"longitude\":" + c[1] + "}"));
+        }
+
+        assertThat(room.getAthletes().get("juan@raceflow.dev").getLastUpdate()).isNull();
+        verify(metrics, never()).recordPositionReceived();
+    }
 }
