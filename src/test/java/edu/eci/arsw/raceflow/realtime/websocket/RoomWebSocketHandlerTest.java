@@ -272,4 +272,23 @@ class RoomWebSocketHandlerTest {
         assertThat(room.getAthletes().get("juan@raceflow.dev").getLastUpdate()).isNull();
         verify(metrics, never()).recordPositionReceived();
     }
+
+    @Test
+    void handleTextMessagePositionRejectsMissingOrNullCoordinates() throws Exception {
+        WebSocketSession session = sessionFor("juan@raceflow.dev");
+        String[] payloads = {
+                "{\"type\":\"POSITION\"}",
+                "{\"type\":\"POSITION\",\"latitude\":4.6}",
+                "{\"type\":\"POSITION\",\"longitude\":-74.1}",
+                "{\"type\":\"POSITION\",\"latitude\":null,\"longitude\":-74.1}",
+                "{\"type\":\"POSITION\",\"latitude\":4.6,\"longitude\":null}"
+        };
+
+        for (String p : payloads) {
+            handler.handleTextMessage(session, new TextMessage(p));
+        }
+
+        assertThat(room.getAthletes().get("juan@raceflow.dev").getLastUpdate()).isNull();
+        verify(metrics, never()).recordPositionReceived();
+    }
 }
