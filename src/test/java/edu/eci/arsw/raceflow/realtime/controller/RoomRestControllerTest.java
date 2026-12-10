@@ -83,4 +83,16 @@ class RoomRestControllerTest {
 
         verify(jwtService).extractEmail("abc.def.ghi");
     }
+
+    @Test
+    void stateIsForbiddenForNonMembers() {
+        RoomState room = new RoomState("ABC123", "ana@raceflow.dev");
+        room.getAthletes().put("ana@raceflow.dev", AthleteState.builder().email("ana@raceflow.dev").name("Ana").build());
+        when(roomManager.getRoom("ABC123")).thenReturn(room);
+
+        ResponseEntity<Map<String, Object>> response = controller.state("Bearer token123", "ABC123");
+
+        assertThat(response.getStatusCode().value()).isEqualTo(403);
+        assertThat(response.getBody()).isNull();
+    }
 }

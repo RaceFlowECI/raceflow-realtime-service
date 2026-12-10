@@ -245,4 +245,50 @@ class RoomWebSocketHandlerTest {
 
         verify(session, never()).sendMessage(any());
     }
+
+    @Test
+    void handleTextMessagePositionRejectsNaN() throws Exception {
+        WebSocketSession session = sessionFor("juan@raceflow.dev");
+
+        handler.handleTextMessage(session,
+                new TextMessage("{\"type\":\"POSITION\",\"latitude\":\"NaN\",\"longitude\":\"NaN\"}"));
+
+        assertThat(room.getAthletes().get("juan@raceflow.dev").getLastUpdate()).isNull();
+        verify(metrics, never()).recordPositionReceived();
+    }
+
+    @Test
+    void handleTextMessagePositionRejectsEveryInvalidCoordinate() throws Exception {
+        WebSocketSession session = sessionFor("juan@raceflow.dev");
+        String[][] invalid = {
+                {"4.6", "\"NaN\""}, {"-91", "0"}, {"91", "0"}, {"0", "-181"}, {"0", "181"}
+        };
+
+        for (String[] c : invalid) {
+            handler.handleTextMessage(session, new TextMessage(
+                    "{\"type\":\"POSITION\",\"latitude\":" + c[0] + ",\"longitude\":" + c[1] + "}"));
+        }
+
+        assertThat(room.getAthletes().get("juan@raceflow.dev").getLastUpdate()).isNull();
+        verify(metrics, never()).recordPositionReceived();
+    }
+
+    @Test
+    void handleTextMessagePositionRejectsMissingOrNullCoordinates() throws Exception {
+        WebSocketSession session = sessionFor("juan@raceflow.dev");
+        String[] payloads = {
+                "{\"type\":\"POSITION\"}",
+                "{\"type\":\"POSITION\",\"latitude\":4.6}",
+                "{\"type\":\"POSITION\",\"longitude\":-74.1}",
+                "{\"type\":\"POSITION\",\"latitude\":null,\"longitude\":-74.1}",
+                "{\"type\":\"POSITION\",\"latitude\":4.6,\"longitude\":null}"
+        };
+
+        for (String p : payloads) {
+            handler.handleTextMessage(session, new TextMessage(p));
+        }
+
+        assertThat(room.getAthletes().get("juan@raceflow.dev").getLastUpdate()).isNull();
+        verify(metrics, never()).recordPositionReceived();
+    }
 }

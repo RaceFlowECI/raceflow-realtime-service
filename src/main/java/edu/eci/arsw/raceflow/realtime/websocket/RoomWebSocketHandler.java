@@ -95,7 +95,11 @@ public class RoomWebSocketHandler extends TextWebSocketHandler {
     private void handlePosition(String roomCode, String email, String payload) throws Exception {
         PositionMessage pos = objectMapper.readValue(payload, PositionMessage.class);
 
-        if (pos.getLatitude() < -90 || pos.getLatitude() > 90
+        // A missing coordinate would otherwise read as 0 and jump the athlete to
+        // (0, 0); NaN compares false against any bound, so it needs its own check.
+        if (pos.getLatitude() == null || pos.getLongitude() == null
+                || !Double.isFinite(pos.getLatitude()) || !Double.isFinite(pos.getLongitude())
+                || pos.getLatitude() < -90 || pos.getLatitude() > 90
                 || pos.getLongitude() < -180 || pos.getLongitude() > 180) {
             log.warn("Invalid GPS position received — room={} email={} lat={} lng={}",
                     roomCode, email, pos.getLatitude(), pos.getLongitude());

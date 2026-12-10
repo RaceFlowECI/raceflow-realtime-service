@@ -139,4 +139,13 @@ class RoomManagerTest {
         assertThat(room.getSessions()).doesNotContainKey("juan@raceflow.dev");
         assertThat(room.getAthletes().get("juan@raceflow.dev").isConnected()).isFalse();
     }
+
+    @Test
+    void isMemberOnlyForAthletesOfAnExistingRoom() {
+        String roomCode = roomManager.createRoom("juan@raceflow.dev", "Juan");
+
+        assertThat(roomManager.isMember(roomCode, "juan@raceflow.dev")).isTrue();
+        assertThat(roomManager.isMember(roomCode, "intruso@raceflow.dev")).isFalse();
+        assertThat(roomManager.isMember("NOEXISTE", "juan@raceflow.dev")).isFalse();
+    }
 }

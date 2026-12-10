@@ -114,6 +114,12 @@ public class RoomManager {
         return room;
     }
 
+    /** @return whether the room exists and this email has created or joined it */
+    public boolean isMember(String roomCode, String email) {
+        RoomState room = rooms.get(roomCode);
+        return room != null && room.getAthletes().containsKey(email);
+    }
+
     /**
      * Associates an athlete's live WebSocket session with their room and marks
      * them connected, called when a WebSocket connection is established.
