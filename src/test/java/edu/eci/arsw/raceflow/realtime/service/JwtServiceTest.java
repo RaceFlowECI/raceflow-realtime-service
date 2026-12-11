@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class JwtServiceTest {
 
-    private static final String SECRET = "raceflow-dev-secret-key-for-local-dev-only-32chars";
+    private static final String SECRET = "test-only-jwt-secret-not-used-anywhere-else-0000000000";
 
     private JwtService jwtService;
 
