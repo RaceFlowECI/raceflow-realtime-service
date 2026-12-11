@@ -1,6 +1,7 @@
 package edu.eci.arsw.raceflow.realtime.service;
 
 import edu.eci.arsw.raceflow.realtime.exception.RoomNotFoundException;
+import edu.eci.arsw.raceflow.realtime.exception.TooManyJoinAttemptsException;
 import edu.eci.arsw.raceflow.realtime.grpc.GrpcAuthClient;
 import edu.eci.arsw.raceflow.realtime.messaging.RoomEventPublisher;
 import edu.eci.arsw.raceflow.realtime.model.AthleteState;
@@ -10,7 +11,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.socket.WebSocketSession;
 
-import java.util.UUID;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -23,7 +28,18 @@ public class RoomManager {
 
     private static final Logger log = LoggerFactory.getLogger(RoomManager.class);
 
+    /** Unambiguous characters (no 0/O, 1/I/L) so codes are easy to read aloud and type. */
+    private static final String CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    /** 8 characters over a 31-symbol alphabet is about 2^39.6 codes, far beyond a practical sweep. */
+    static final int CODE_LENGTH = 8;
+    /** Failed joins (nonexistent codes) allowed per athlete within {@link #FAILED_JOIN_WINDOW}. */
+    static final int MAX_FAILED_JOINS = 10;
+    static final Duration FAILED_JOIN_WINDOW = Duration.ofMinutes(10);
+
+    private final SecureRandom random = new SecureRandom();
     private final ConcurrentHashMap<String, RoomState> rooms = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Deque<Long>> failedJoins = new ConcurrentHashMap<>();
+    private Clock clock = Clock.systemUTC();
     private final GrpcAuthClient grpcAuthClient;
     private final RoomEventPublisher eventPublisher;
 
@@ -37,7 +53,7 @@ public class RoomManager {
     }
 
     /**
-     * Creates a new room with a freshly generated 6-character code and adds the
+     * Creates a new room with a freshly generated random code and adds the
      * creator as its first athlete.
      *
      * @param creatorEmail the creator's email
@@ -46,8 +62,12 @@ public class RoomManager {
      * @return the new room's code
      */
     public String createRoom(String creatorEmail, String creatorName) {
-        String roomCode = generateRoomCode();
-        RoomState room = new RoomState(roomCode, creatorEmail);
+        String roomCode;
+        RoomState room;
+        do {
+            roomCode = generateRoomCode();
+            room = new RoomState(roomCode, creatorEmail);
+        } while (rooms.putIfAbsent(roomCode, room) != null);
         room.getAthletes().put(creatorEmail, AthleteState.builder()
                 .email(creatorEmail)
                 .name(resolveAuthoritativeName(creatorEmail, creatorName))
@@ -57,7 +77,6 @@ public class RoomManager {
                 .lastUpdate(null)
                 .connected(false)
                 .build());
-        rooms.put(roomCode, room);
         eventPublisher.publishRoomActivated(roomCode, creatorEmail);
         return roomCode;
     }
@@ -70,9 +89,15 @@ public class RoomManager {
      * @param name     the client-supplied name, used only as a fallback
      * @return the joined room's state
      * @throws edu.eci.arsw.raceflow.realtime.exception.RoomNotFoundException if the room doesn't exist
+     * @throws TooManyJoinAttemptsException if this athlete has tried too many nonexistent codes recently
      */
     public RoomState joinRoom(String roomCode, String email, String name) {
-        RoomState room = getRoom(roomCode);
+        checkJoinAttempts(email);
+        RoomState room = rooms.get(roomCode);
+        if (room == null) {
+            recordFailedJoin(email);
+            throw new RoomNotFoundException("Room not found: " + roomCode);
+        }
         room.getAthletes().computeIfAbsent(email, e -> AthleteState.builder()
                 .email(email)
                 .name(resolveAuthoritativeName(email, name))
@@ -143,8 +168,49 @@ public class RoomManager {
         }
     }
 
-    /** @return a random 6-character uppercase room code */
+    /**
+     * Rejects the join if the athlete already used up the failed attempts of the current
+     * window, so room codes can't be swept by trial and error.
+     */
+    private void checkJoinAttempts(String email) {
+        Deque<Long> attempts = failedJoins.get(email);
+        if (attempts == null) {
+            return;
+        }
+        synchronized (attempts) {
+            pruneOld(attempts);
+            if (attempts.size() >= MAX_FAILED_JOINS) {
+                throw new TooManyJoinAttemptsException("Too many failed join attempts, try again later");
+            }
+        }
+    }
+
+    private void recordFailedJoin(String email) {
+        Deque<Long> attempts = failedJoins.computeIfAbsent(email, e -> new ArrayDeque<>());
+        synchronized (attempts) {
+            pruneOld(attempts);
+            attempts.addLast(clock.millis());
+        }
+    }
+
+    private void pruneOld(Deque<Long> attempts) {
+        long cutoff = clock.millis() - FAILED_JOIN_WINDOW.toMillis();
+        while (!attempts.isEmpty() && attempts.peekFirst() <= cutoff) {
+            attempts.pollFirst();
+        }
+    }
+
+    /** Test hook to control the time used by the failed-join window. */
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
+
+    /** @return a random room code from a cryptographically secure source */
     private String generateRoomCode() {
-        return UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
+        StringBuilder code = new StringBuilder(CODE_LENGTH);
+        for (int i = 0; i < CODE_LENGTH; i++) {
+            code.append(CODE_ALPHABET.charAt(random.nextInt(CODE_ALPHABET.length())));
+        }
+        return code.toString();
     }
 }
