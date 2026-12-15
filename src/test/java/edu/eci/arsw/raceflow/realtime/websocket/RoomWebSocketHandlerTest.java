@@ -73,7 +73,9 @@ class RoomWebSocketHandlerTest {
 
         handler.afterConnectionEstablished(session);
 
-        verify(roomManager).registerSession("ABC123", "juan@raceflow.dev", session);
+        verify(roomManager).registerSession(eq("ABC123"), eq("juan@raceflow.dev"), argThat(registered ->
+                registered instanceof org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator d
+                        && d.getDelegate() == session));
         verify(metrics).connectionOpened();
 
         ArgumentCaptor<TextMessage> captor = ArgumentCaptor.forClass(TextMessage.class);
@@ -108,6 +110,22 @@ class RoomWebSocketHandlerTest {
         verify(metrics, never()).recordPositionReceived();
         verify(roomManager, never()).getRoom(any());
         verify(session, never()).sendMessage(any());
+    }
+
+    @Test
+    void broadcastKeepsDeliveringWhenOneClientFails() throws Exception {
+        WebSocketSession sender = sessionFor("juan@raceflow.dev");
+        WebSocketSession broken = sessionFor("rota@raceflow.dev");
+        WebSocketSession other = sessionFor("ana@raceflow.dev");
+        doThrow(new java.io.IOException("broken pipe")).when(broken).sendMessage(any());
+        room.getSessions().put("rota@raceflow.dev", broken);
+        room.getSessions().put("juan@raceflow.dev", sender);
+        room.getSessions().put("ana@raceflow.dev", other);
+
+        handler.handleTextMessage(sender, new TextMessage("{\"type\":\"REACTION\",\"emoji\":\"x\"}"));
+
+        verify(other).sendMessage(any(TextMessage.class));
+        verify(sender).sendMessage(any(TextMessage.class));
     }
 
     @Test
