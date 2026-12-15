@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -16,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * to guard that boundary: SimulationControllerTest builds the controller by
  * hand and would keep passing if the profile restriction were removed.
  */
+@TestPropertySource(properties = "jwt.secret=test-only-jwt-secret-not-used-outside-tests")
 class SimulationProfileTest {
 
     static boolean hasSimulateRoutes(ApplicationContext context) {
