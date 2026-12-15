@@ -148,4 +148,41 @@ class RoomManagerTest {
         assertThat(roomManager.isMember(roomCode, "intruso@raceflow.dev")).isFalse();
         assertThat(roomManager.isMember("NOEXISTE", "juan@raceflow.dev")).isFalse();
     }
+
+    @Test
+    void creatorCannotHaveMoreThanTheMaximumLiveRooms() {
+        for (int n = 0; n < RoomManager.MAX_ROOMS_PER_CREATOR; n++) {
+            roomManager.createRoom("juan@raceflow.dev", "Juan");
+        }
+
+        assertThatThrownBy(() -> roomManager.createRoom("juan@raceflow.dev", "Juan"))
+                .isInstanceOf(edu.eci.arsw.raceflow.realtime.exception.LimitExceededException.class);
+        // another athlete is not affected
+        roomManager.createRoom("ana@raceflow.dev", "Ana");
+    }
+
+    @Test
+    void fullRoomRejectsNewAthletesButNotExistingOnes() {
+        String code = roomManager.createRoom("juan@raceflow.dev", "Juan");
+        for (int n = 1; n < RoomManager.MAX_ATHLETES_PER_ROOM; n++) {
+            roomManager.joinRoom(code, "a" + n + "@raceflow.dev", "A" + n);
+        }
+
+        assertThatThrownBy(() -> roomManager.joinRoom(code, "late@raceflow.dev", "Late"))
+                .isInstanceOf(edu.eci.arsw.raceflow.realtime.exception.LimitExceededException.class);
+        roomManager.joinRoom(code, "a1@raceflow.dev", "A1"); // rejoin still works
+    }
+
+    @Test
+    void idleRoomsAreEvictedAndFreeTheCreatorsQuota() {
+        for (int n = 0; n < RoomManager.MAX_ROOMS_PER_CREATOR; n++) {
+            roomManager.createRoom("juan@raceflow.dev", "Juan");
+        }
+        roomManager.setClock(java.time.Clock.offset(java.time.Clock.systemDefaultZone(),
+                RoomManager.IDLE_ROOM_TTL.plusMinutes(1)));
+
+        String code = roomManager.createRoom("juan@raceflow.dev", "Juan");
+
+        assertThat(roomManager.getRoom(code)).isNotNull();
+    }
 }
