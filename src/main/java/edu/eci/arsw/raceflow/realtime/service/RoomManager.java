@@ -1,5 +1,6 @@
 package edu.eci.arsw.raceflow.realtime.service;
 
+import edu.eci.arsw.raceflow.realtime.exception.LimitExceededException;
 import edu.eci.arsw.raceflow.realtime.exception.RoomNotFoundException;
 import edu.eci.arsw.raceflow.realtime.grpc.GrpcAuthClient;
 import edu.eci.arsw.raceflow.realtime.messaging.RoomEventPublisher;
@@ -10,6 +11,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.socket.WebSocketSession;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -23,7 +27,17 @@ public class RoomManager {
 
     private static final Logger log = LoggerFactory.getLogger(RoomManager.class);
 
+    /** Rooms kept in memory at once, across all users. */
+    static final int MAX_ROOMS = 1000;
+    /** Live rooms a single athlete may have created at once. */
+    static final int MAX_ROOMS_PER_CREATOR = 3;
+    /** Athletes a single room may hold. */
+    static final int MAX_ATHLETES_PER_ROOM = 50;
+    /** A room with nobody connected is dropped once it is older than this. */
+    static final Duration IDLE_ROOM_TTL = Duration.ofHours(3);
+
     private final ConcurrentHashMap<String, RoomState> rooms = new ConcurrentHashMap<>();
+    private Clock clock = Clock.systemDefaultZone();
     private final GrpcAuthClient grpcAuthClient;
     private final RoomEventPublisher eventPublisher;
 
@@ -46,6 +60,14 @@ public class RoomManager {
      * @return the new room's code
      */
     public String createRoom(String creatorEmail, String creatorName) {
+        evictIdleRooms();
+        if (rooms.size() >= MAX_ROOMS) {
+            throw new LimitExceededException("Se alcanzó el máximo de salas activas. Inténtalo más tarde.");
+        }
+        long own = rooms.values().stream().filter(r -> creatorEmail.equals(r.getCreatedBy())).count();
+        if (own >= MAX_ROOMS_PER_CREATOR) {
+            throw new LimitExceededException("Ya tienes " + MAX_ROOMS_PER_CREATOR + " salas activas.");
+        }
         String roomCode = generateRoomCode();
         RoomState room = new RoomState(roomCode, creatorEmail);
         room.getAthletes().put(creatorEmail, AthleteState.builder()
@@ -73,6 +95,9 @@ public class RoomManager {
      */
     public RoomState joinRoom(String roomCode, String email, String name) {
         RoomState room = getRoom(roomCode);
+        if (!room.getAthletes().containsKey(email) && room.getAthletes().size() >= MAX_ATHLETES_PER_ROOM) {
+            throw new LimitExceededException("La sala está llena (máximo " + MAX_ATHLETES_PER_ROOM + " atletas).");
+        }
         room.getAthletes().computeIfAbsent(email, e -> AthleteState.builder()
                 .email(email)
                 .name(resolveAuthoritativeName(email, name))
@@ -141,6 +166,19 @@ public class RoomManager {
         if (athlete != null) {
             athlete.setConnected(false);
         }
+    }
+
+    /**
+     * Drops rooms that nobody is connected to and that are older than
+     * {@link #IDLE_ROOM_TTL}, so abandoned rooms do not pile up in memory.
+     */
+    void evictIdleRooms() {
+        LocalDateTime cutoff = LocalDateTime.now(clock).minus(IDLE_ROOM_TTL);
+        rooms.values().removeIf(r -> r.getSessions().isEmpty() && r.getCreatedAt().isBefore(cutoff));
+    }
+
+    void setClock(Clock clock) {
+        this.clock = clock;
     }
 
     /** @return a random 6-character uppercase room code */

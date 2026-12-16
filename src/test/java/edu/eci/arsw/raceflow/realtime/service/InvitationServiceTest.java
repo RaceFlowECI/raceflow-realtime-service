@@ -86,4 +86,38 @@ class InvitationServiceTest {
     void pendingForUnknownEmailIsEmpty() {
         assertThat(service.pendingFor("nadie@x.com")).isEmpty();
     }
+
+    @Test
+    void inviteeCannotHoldMoreThanTheMaximumPendingInvitations() {
+        for (int n = 0; n < InvitationService.MAX_PENDING_PER_INVITEE; n++) {
+            String code = "R" + n;
+            when(roomManager.getRoom(code)).thenReturn(new RoomState(code, "juan@raceflow.dev"));
+            service.invite(code, "juan@raceflow.dev", "Juan", "ana@raceflow.dev");
+        }
+        when(roomManager.getRoom("EXTRA1")).thenReturn(new RoomState("EXTRA1", "juan@raceflow.dev"));
+
+        assertThatThrownBy(() -> service.invite("EXTRA1", "juan@raceflow.dev", "Juan", "ana@raceflow.dev"))
+                .isInstanceOf(edu.eci.arsw.raceflow.realtime.exception.LimitExceededException.class);
+        assertThat(service.pendingFor("ana@raceflow.dev")).hasSize(InvitationService.MAX_PENDING_PER_INVITEE);
+    }
+
+    @Test
+    void roomCannotHaveMoreThanTheMaximumPendingInvitations() {
+        for (int n = 0; n < InvitationService.MAX_INVITATIONS_PER_ROOM; n++) {
+            service.invite("ABC123", "juan@raceflow.dev", "Juan", "user" + n + "@raceflow.dev");
+        }
+
+        assertThatThrownBy(() -> service.invite("ABC123", "juan@raceflow.dev", "Juan", "otro@raceflow.dev"))
+                .isInstanceOf(edu.eci.arsw.raceflow.realtime.exception.LimitExceededException.class);
+    }
+
+    @Test
+    void sweepRemovesInvitationsToRoomsThatNoLongerExist() {
+        service.invite("ABC123", "juan@raceflow.dev", "Juan", "ana@raceflow.dev");
+        when(roomManager.getRoom("ABC123")).thenThrow(new RoomNotFoundException("gone"));
+
+        service.sweepOrphans();
+
+        assertThat(service.pendingFor("ana@raceflow.dev")).isEmpty();
+    }
 }

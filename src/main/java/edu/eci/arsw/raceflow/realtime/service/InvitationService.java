@@ -1,6 +1,7 @@
 package edu.eci.arsw.raceflow.realtime.service;
 
 import edu.eci.arsw.raceflow.realtime.dto.RoomInvitation;
+import edu.eci.arsw.raceflow.realtime.exception.LimitExceededException;
 import edu.eci.arsw.raceflow.realtime.model.RoomState;
 import org.springframework.stereotype.Service;
 
@@ -9,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Room invitations, kept in memory on purpose: an invitation is exactly as
@@ -18,7 +20,15 @@ import java.util.concurrent.CopyOnWriteArrayList;
 @Service
 public class InvitationService {
 
+    /** Pending invitations one athlete may hold at once. */
+    static final int MAX_PENDING_PER_INVITEE = 20;
+    /** Pending invitations that may point to one room. */
+    static final int MAX_INVITATIONS_PER_ROOM = 50;
+    /** Every this many invites, invitations to rooms that no longer exist are swept. */
+    static final int SWEEP_EVERY = 100;
+
     private final Map<String, List<RoomInvitation>> byInvitee = new ConcurrentHashMap<>();
+    private final AtomicInteger invitesSinceSweep = new AtomicInteger();
     private final RoomManager roomManager;
 
     /**
@@ -37,21 +47,33 @@ public class InvitationService {
      * @param fromEmail the inviter's email
      * @param fromName  the inviter's display name
      * @param toEmail   the invitee's email
+     * @throws LimitExceededException if the invitee or the room already has too many pending invitations
      */
     public void invite(String roomCode, String fromEmail, String fromName, String toEmail) {
         RoomState room = roomManager.getRoom(roomCode); // valida que la sala exista
+        if (invitesSinceSweep.incrementAndGet() >= SWEEP_EVERY) {
+            invitesSinceSweep.set(0);
+            sweepOrphans();
+        }
+        List<RoomInvitation> current = pendingFor(toEmail);
+        boolean duplicated = current.stream().anyMatch(i -> i.getRoomCode().equals(room.getRoomCode()));
+        if (duplicated) {
+            return;
+        }
+        if (current.size() >= MAX_PENDING_PER_INVITEE) {
+            throw new LimitExceededException("Ese atleta tiene demasiadas invitaciones pendientes.");
+        }
+        if (countForRoom(room.getRoomCode()) >= MAX_INVITATIONS_PER_ROOM) {
+            throw new LimitExceededException("Esta sala alcanzó el máximo de invitaciones pendientes.");
+        }
         List<RoomInvitation> list = byInvitee.computeIfAbsent(
                 toEmail.toLowerCase(), k -> new CopyOnWriteArrayList<>());
-
-        boolean duplicated = list.stream().anyMatch(i -> i.getRoomCode().equals(room.getRoomCode()));
-        if (!duplicated) {
-            list.add(RoomInvitation.builder()
-                    .roomCode(room.getRoomCode())
-                    .fromEmail(fromEmail)
-                    .fromName(fromName)
-                    .sentAt(LocalDateTime.now())
-                    .build());
-        }
+        list.add(RoomInvitation.builder()
+                .roomCode(room.getRoomCode())
+                .fromEmail(fromEmail)
+                .fromName(fromName)
+                .sentAt(LocalDateTime.now())
+                .build());
     }
 
     /** Devuelve solo invitaciones cuya sala sigue viva; las huérfanas se descartan. */
@@ -73,6 +95,23 @@ public class InvitationService {
     public void discard(String email, String roomCode) {
         byInvitee.getOrDefault(email.toLowerCase(), List.of())
                 .removeIf(i -> i.getRoomCode().equals(roomCode));
+    }
+
+    private long countForRoom(String roomCode) {
+        return byInvitee.values().stream()
+                .flatMap(List::stream)
+                .filter(i -> i.getRoomCode().equals(roomCode))
+                .count();
+    }
+
+    /** Removes invitations to rooms that no longer exist, and empty invitee entries. */
+    void sweepOrphans() {
+        byInvitee.forEach((email, list) -> {
+            list.removeIf(i -> !roomExists(i.getRoomCode()));
+            if (list.isEmpty()) {
+                byInvitee.remove(email, list);
+            }
+        });
     }
 
     private boolean roomExists(String roomCode) {
