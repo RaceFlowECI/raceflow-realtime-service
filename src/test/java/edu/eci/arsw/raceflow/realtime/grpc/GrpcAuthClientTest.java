@@ -51,7 +51,7 @@ class GrpcAuthClientTest {
         ManagedChannel channel = InProcessChannelBuilder.forName(serverName).directExecutor().build();
         channels.add(channel);
 
-        return new GrpcAuthClient(channel);
+        return new GrpcAuthClient(channel, () -> "test-internal-token");
     }
 
     @Test
@@ -98,6 +98,40 @@ class GrpcAuthClientTest {
     }
 
     @Test
+    void lookupProfileSendsTheInternalTokenAsBearer() throws Exception {
+        List<String> seen = new ArrayList<>();
+        String serverName = "grpc-auth-client-header-" + System.nanoTime();
+        Server server = InProcessServerBuilder.forName(serverName)
+                .directExecutor()
+                .addService(io.grpc.ServerInterceptors.intercept(
+                        new UserProfileServiceGrpc.UserProfileServiceImplBase() {
+                            @Override
+                            public void getProfile(ProfileRequest request, StreamObserver<ProfileResponse> obs) {
+                                obs.onNext(ProfileResponse.newBuilder().setFound(false).build());
+                                obs.onCompleted();
+                            }
+                        },
+                        new io.grpc.ServerInterceptor() {
+                            @Override
+                            public <Q, R> io.grpc.ServerCall.Listener<Q> interceptCall(
+                                    io.grpc.ServerCall<Q, R> call, io.grpc.Metadata headers,
+                                    io.grpc.ServerCallHandler<Q, R> next) {
+                                seen.add(headers.get(GrpcAuthClient.AUTHORIZATION));
+                                return next.startCall(call, headers);
+                            }
+                        }))
+                .build()
+                .start();
+        servers.add(server);
+        ManagedChannel channel = InProcessChannelBuilder.forName(serverName).directExecutor().build();
+        channels.add(channel);
+
+        new GrpcAuthClient(channel, () -> "tok-123").lookupProfile("ana@raceflow.dev");
+
+        assertThat(seen).containsExactly("Bearer tok-123");
+    }
+
+    @Test
     void shutdownIsNoOpForClientBuiltFromAnExternalChannel() throws Exception {
         GrpcAuthClient client = startClientAgainst(new UserProfileServiceGrpc.UserProfileServiceImplBase() {
         });
@@ -109,7 +143,9 @@ class GrpcAuthClientTest {
     void productionConstructorBuildsAndShutsDownOwnedChannelWithoutConnecting() {
         // ManagedChannelBuilder is lazy: building it does not open a socket until the first RPC,
         // so this is safe to run without a real auth-service listening on the port.
-        GrpcAuthClient client = new GrpcAuthClient("localhost", 9090);
+        GrpcAuthClient client = new GrpcAuthClient("localhost", 9090,
+                new edu.eci.arsw.raceflow.realtime.service.JwtService(
+                        "test-only-jwt-secret-not-used-anywhere-else-0000000000"));
 
         client.shutdown();
     }

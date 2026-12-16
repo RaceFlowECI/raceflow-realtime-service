@@ -23,6 +23,18 @@ class JwtServiceTest {
     }
 
     @Test
+    void internalTokenCarriesTheGrpcScopeAndExpiresSoon() {
+        var claims = Jwts.parser()
+                .verifyWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)))
+                .build()
+                .parseSignedClaims(jwtService.generateInternalToken())
+                .getPayload();
+
+        assertThat(claims.get(JwtService.INTERNAL_SCOPE_CLAIM)).isEqualTo(JwtService.INTERNAL_GRPC_SCOPE);
+        assertThat(claims.getExpiration()).isBefore(new Date(System.currentTimeMillis() + 120_000));
+    }
+
+    @Test
     void extractsEmailFromValidToken() {
         String token = signToken("juan@raceflow.dev", new Date(System.currentTimeMillis() + 60_000));
 
