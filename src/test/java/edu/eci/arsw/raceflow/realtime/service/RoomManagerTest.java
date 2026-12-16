@@ -2,6 +2,7 @@ package edu.eci.arsw.raceflow.realtime.service;
 
 import edu.eci.arsw.raceflow.auth.grpc.ProfileResponse;
 import edu.eci.arsw.raceflow.realtime.exception.RoomNotFoundException;
+import edu.eci.arsw.raceflow.realtime.exception.TooManyJoinAttemptsException;
 import edu.eci.arsw.raceflow.realtime.grpc.GrpcAuthClient;
 import edu.eci.arsw.raceflow.realtime.messaging.RoomEventPublisher;
 import edu.eci.arsw.raceflow.realtime.model.RoomState;
@@ -12,6 +13,9 @@ import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import org.springframework.web.socket.WebSocketSession;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,11 +44,10 @@ class RoomManagerTest {
     }
 
     @Test
-    void createRoomGeneratesSixCharUppercaseCodeAndSeedsCreator() {
+    void createRoomGeneratesEightCharUnambiguousCodeAndSeedsCreator() {
         String roomCode = roomManager.createRoom("juan@raceflow.dev", "Juan");
 
-        assertThat(roomCode).hasSize(6);
-        assertThat(roomCode).isEqualTo(roomCode.toUpperCase());
+        assertThat(roomCode).matches("[A-HJKMNP-Z2-9]{8}");
 
         RoomState room = roomManager.getRoom(roomCode);
         assertThat(room.getCreatedBy()).isEqualTo("juan@raceflow.dev");
@@ -147,5 +150,36 @@ class RoomManagerTest {
         assertThat(roomManager.isMember(roomCode, "juan@raceflow.dev")).isTrue();
         assertThat(roomManager.isMember(roomCode, "intruso@raceflow.dev")).isFalse();
         assertThat(roomManager.isMember("NOEXISTE", "juan@raceflow.dev")).isFalse();
+    }
+
+    @Test
+    void joinBlocksAfterTooManyNonexistentCodesEvenForARealRoom() {
+        String roomCode = roomManager.createRoom("juan@raceflow.dev", "Juan");
+        for (int i = 0; i < RoomManager.MAX_FAILED_JOINS; i++) {
+            assertThatThrownBy(() -> roomManager.joinRoom("ZZZZZZZZ", "intruso@raceflow.dev", "X"))
+                    .isInstanceOf(RoomNotFoundException.class);
+        }
+
+        assertThatThrownBy(() -> roomManager.joinRoom(roomCode, "intruso@raceflow.dev", "X"))
+                .isInstanceOf(TooManyJoinAttemptsException.class);
+        assertThat(roomManager.isMember(roomCode, "intruso@raceflow.dev")).isFalse();
+        // Other athletes are not affected by someone else's failures
+        assertThat(roomManager.joinRoom(roomCode, "ana@raceflow.dev", "Ana").getAthletes()).containsKey("ana@raceflow.dev");
+    }
+
+    @Test
+    void failedJoinLimitResetsAfterTheWindow() {
+        Instant start = Instant.parse("2026-01-01T00:00:00Z");
+        roomManager.setClock(Clock.fixed(start, ZoneOffset.UTC));
+        String roomCode = roomManager.createRoom("juan@raceflow.dev", "Juan");
+        for (int i = 0; i < RoomManager.MAX_FAILED_JOINS; i++) {
+            assertThatThrownBy(() -> roomManager.joinRoom("ZZZZZZZZ", "intruso@raceflow.dev", "X"))
+                    .isInstanceOf(RoomNotFoundException.class);
+        }
+
+        roomManager.setClock(Clock.fixed(start.plus(RoomManager.FAILED_JOIN_WINDOW).plusSeconds(1), ZoneOffset.UTC));
+
+        assertThat(roomManager.joinRoom(roomCode, "intruso@raceflow.dev", "X").getAthletes())
+                .containsKey("intruso@raceflow.dev");
     }
 }

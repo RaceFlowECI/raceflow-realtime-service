@@ -19,6 +19,12 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(errorBody(ex.getMessage(), 404));
     }
 
+    /** @return 429 Too Many Requests when an athlete keeps trying nonexistent room codes */
+    @ExceptionHandler(TooManyJoinAttemptsException.class)
+    public ResponseEntity<Map<String, Object>> handleTooManyJoinAttempts(TooManyJoinAttemptsException ex) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(errorBody(ex.getMessage(), 429));
+    }
+
     /** @return 400 Bad Request for a malformed JSON payload */
     @ExceptionHandler(JsonProcessingException.class)
     public ResponseEntity<Map<String, Object>> handleJsonProcessing(JsonProcessingException ex) {
