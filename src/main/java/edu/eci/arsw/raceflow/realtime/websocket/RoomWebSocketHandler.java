@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
+import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
 import java.time.LocalDateTime;
@@ -37,6 +38,11 @@ import java.util.regex.Pattern;
 public class RoomWebSocketHandler extends TextWebSocketHandler {
 
     private static final Logger log = LoggerFactory.getLogger(RoomWebSocketHandler.class);
+    /** A send to one client may block at most this long before that client is dropped. */
+    static final int SEND_TIME_LIMIT_MS = 2_000;
+    /** Messages buffered for one slow client before the oldest pending ones are dropped. */
+    static final int SEND_BUFFER_LIMIT_BYTES = 64 * 1024;
+
     private static final Pattern ROOM_CODE_PATTERN = Pattern.compile("/ws/room/([^/]+)");
 
     private final RoomManager roomManager;
@@ -58,7 +64,11 @@ public class RoomWebSocketHandler extends TextWebSocketHandler {
         String email = emailOf(session);
         String roomCode = roomCodeOf(session);
 
-        roomManager.registerSession(roomCode, email, session);
+        // Wrap the session so concurrent broadcasts are serialized per client and a slow
+        // or stalled client is buffered (then dropped) instead of blocking the sender.
+        roomManager.registerSession(roomCode, email, new ConcurrentWebSocketSessionDecorator(
+                session, SEND_TIME_LIMIT_MS, SEND_BUFFER_LIMIT_BYTES,
+                ConcurrentWebSocketSessionDecorator.OverflowStrategy.DROP));
         metrics.connectionOpened();
         log.info("WS connected — room={} email={}", roomCode, email);
 
@@ -240,7 +250,12 @@ public class RoomWebSocketHandler extends TextWebSocketHandler {
     private void broadcast(RoomState room, String json) throws Exception {
         for (WebSocketSession s : room.getSessions().values()) {
             if (s.isOpen()) {
-                s.sendMessage(new TextMessage(json));
+                try {
+                    s.sendMessage(new TextMessage(json));
+                } catch (Exception e) {
+                    // One broken or slow client must not stop delivery to the rest of the room.
+                    log.warn("WS send failed — session={}: {}", s.getId(), e.getMessage());
+                }
             }
         }
     }
